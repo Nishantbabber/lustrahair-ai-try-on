@@ -1,12 +1,17 @@
-import { test, describe } from "node:test";
+import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import defaultJson from "../tenants/default.json" with { type: "json" };
+import auraJson from "../tenants/aurasalon.json" with { type: "json" };
 import { buildTryOnPrompt } from "../src/lib/ai/prompts";
 import { shadeToHairColor, resolveShadesForStyle } from "../src/lib/tenant/catalog";
 import {
+  clearTenantCache,
   getTenantConfig,
   isKnownTenant,
   resolveTenantId,
   sanitizeTenantForClient,
+  setTenantSupabaseClientForTesting,
+  type TenantSupabaseClient,
 } from "../src/lib/tenant/loader";
 import { checkTenantQuota } from "../src/lib/tenant/usage";
 import { InMemorySlidingWindowRateLimiter } from "../src/lib/rate-limit/limiter";
@@ -16,6 +21,30 @@ import { getSecurityHeaders } from "../src/lib/security-headers";
 import { POST as tryOnHandler } from "../src/app/api/try-on/route";
 import { middleware } from "../src/middleware";
 import { NextRequest } from "next/server";
+
+function createMockAuditSupabase(): TenantSupabaseClient {
+  const rows: Record<string, { id: string; config: unknown; config_version: number; is_active: boolean }> = {
+    default: { id: "default", config: defaultJson, config_version: 1, is_active: true },
+    aurasalon: { id: "aurasalon", config: auraJson, config_version: 1, is_active: true },
+  };
+  return {
+    from() {
+      return {
+        select() {
+          return {
+            eq(_col: string, id: string) {
+              return {
+                async maybeSingle() {
+                  return { data: rows[id] ?? null, error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as TenantSupabaseClient;
+}
 
 describe("1. Mode-Specific Prompts Verification", () => {
   const sampleLook = {
@@ -72,10 +101,19 @@ describe("1. Mode-Specific Prompts Verification", () => {
 });
 
 describe("2. Tenant Isolation & Security Verification (Phase 1A)", () => {
-  const aura = getTenantConfig("aurasalon")!;
-  const def = getTenantConfig("default")!;
+  beforeEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(createMockAuditSupabase());
+  });
 
-  test("Tenant configurations load correctly with distinct catalogs", () => {
+  afterEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(null);
+  });
+
+  test("Tenant configurations load correctly with distinct catalogs", async () => {
+    const aura = (await getTenantConfig("aurasalon"))!;
+    const def = (await getTenantConfig("default"))!;
     assert.ok(aura);
     assert.ok(def);
     assert.equal(aura.brandName, "Aura Salon & Studio");
@@ -95,8 +133,8 @@ describe("2. Tenant Isolation & Security Verification (Phase 1A)", () => {
     assert.ok(!defShadeIds.includes("soft-espresso"));
   });
 
-  test("1. Unknown tenant rejection: returns null, no silent fallback", () => {
-    const unknown = getTenantConfig("non-existent-tenant-xyz");
+  test("1. Unknown tenant rejection: returns null, no silent fallback", async () => {
+    const unknown = await getTenantConfig("non-existent-tenant-xyz");
     assert.equal(unknown, null, "Unknown tenant must return null instead of falling back to default");
     assert.equal(isKnownTenant("malicious-tenant"), false);
   });
@@ -109,19 +147,22 @@ describe("2. Tenant Isolation & Security Verification (Phase 1A)", () => {
     assert.equal(resolvedDirect, "default");
   });
 
-  test("3. Tenant catalogue isolation: Aura salon cannot access default-only styles", () => {
+  test("3. Tenant catalogue isolation: Aura salon cannot access default-only styles", async () => {
+    const aura = (await getTenantConfig("aurasalon"))!;
     const requestedStyleId = "silk-straight"; // Belongs to default, NOT aurasalon
     const tenantStyle = aura.styles.find((s) => s.id === requestedStyleId);
     assert.equal(tenantStyle, undefined, "AuraSalon catalogue must not resolve silk-straight");
   });
 
-  test("3. Tenant catalogue isolation: Default store cannot access AuraSalon-exclusive shades", () => {
+  test("3. Tenant catalogue isolation: Default store cannot access AuraSalon-exclusive shades", async () => {
+    const def = (await getTenantConfig("default"))!;
     const requestedShadeId = "soft-espresso"; // Belongs to aurasalon, NOT default
     const matchedShade = def.shades.find((s) => s.id === requestedShadeId);
     assert.equal(matchedShade, undefined, "Default catalogue must not resolve soft-espresso");
   });
 
-  test("Tenant style shade restrictions are enforced", () => {
+  test("Tenant style shade restrictions are enforced", async () => {
+    const aura = (await getTenantConfig("aurasalon"))!;
     const velvetBrunette = aura.styles.find((s) => s.id === "rich-brunette");
     assert.ok(velvetBrunette);
     const allowed = resolveShadesForStyle(aura, velvetBrunette);
@@ -260,8 +301,18 @@ describe("4. AI Provider Request Security Verification (Phase 1A)", () => {
 });
 
 describe("5. Public/Private Tenant Configuration Separation (Phase 1A)", () => {
-  test("10. Private configuration does not appear in client payloads", () => {
-    const rawTenant = getTenantConfig("default")!;
+  beforeEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(createMockAuditSupabase());
+  });
+
+  afterEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(null);
+  });
+
+  test("10. Private configuration does not appear in client payloads", async () => {
+    const rawTenant = (await getTenantConfig("default"))!;
     assert.ok(rawTenant);
     assert.ok(rawTenant.monthlyTryOnLimit);
     assert.ok(rawTenant.styles[0].aiInstruction);
@@ -289,6 +340,16 @@ describe("5. Public/Private Tenant Configuration Separation (Phase 1A)", () => {
 });
 
 describe("6. Security Headers & Safe Errors Verification (Phase 1A)", () => {
+  beforeEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(createMockAuditSupabase());
+  });
+
+  afterEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(null);
+  });
+
   test("12. Security headers are properly defined", () => {
     const devHeaders = getSecurityHeaders(false);
     assert.equal(devHeaders["X-Content-Type-Options"], "nosniff");
@@ -302,8 +363,8 @@ describe("6. Security Headers & Safe Errors Verification (Phase 1A)", () => {
     assert.match(prodHeaders["Strict-Transport-Security"]!, /max-age=31536000/);
   });
 
-  test("11. Safe tenant lookup: unknown tenant cannot be loaded", () => {
-    assert.equal(getTenantConfig("non-existent"), null);
+  test("11. Safe tenant lookup: unknown tenant cannot be loaded", async () => {
+    assert.equal(await getTenantConfig("non-existent"), null);
     assert.equal(isKnownTenant("non-existent"), false);
   });
 
@@ -312,7 +373,7 @@ describe("6. Security Headers & Safe Errors Verification (Phase 1A)", () => {
     assert.equal(resolveTenantId("www.domain.com"), "default");
     assert.equal(resolveTenantId("app.domain.com"), "default");
     assert.equal(resolveTenantId("aurasalon.domain.com"), "aurasalon");
-    assert.equal(resolveTenantId("unknownsalon.domain.com"), null);
+    assert.equal(resolveTenantId("unknownsalon.domain.com"), "unknownsalon");
   });
 });
 
@@ -371,6 +432,16 @@ describe("7. Rate Limiting and Session Compatibility", () => {
 });
 
 describe("8. Route Handler Security Verification (G2 & G3 - Route-Level)", () => {
+  beforeEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(createMockAuditSupabase());
+  });
+
+  afterEach(() => {
+    clearTenantCache();
+    setTenantSupabaseClientForTesting(null);
+  });
+
   // Helper to construct a valid 120x120 PNG data URL
   function createTestPngDataUrl(): string {
     const buf = Buffer.alloc(24);
@@ -739,13 +810,21 @@ describe("9. Middleware Integration Verification (Middleware-Level)", () => {
     assert.equal(res.headers.get("x-tenant-id"), "aurasalon");
   });
 
-  test("Middleware: rejects unknown tenant in query param on API route with 404 JSON", async () => {
-    const req = new NextRequest("http://localhost:3000/api/try-on?tenant=unknown-salon");
+  test("Middleware: rejects invalid tenant syntax in query param on API route with 404 JSON", async () => {
+    const req = new NextRequest("http://localhost:3000/api/try-on?tenant=../bad");
     const res = middleware(req);
     assert.equal(res.status, 404);
     const data = await res.json();
     assert.equal(data.success, false);
     assert.equal(data.code, "NOT_FOUND");
+  });
+
+  test("Middleware: passes syntax-valid query candidate without persisting cookie", () => {
+    const req = new NextRequest("http://localhost:3000/api/try-on?tenant=unknown-salon");
+    const res = middleware(req);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-tenant-id"), "unknown-salon");
+    assert.equal(res.cookies.get("x-tenant-id"), undefined);
   });
 
   test("Middleware: resolves subdomain tenant and sets header", () => {

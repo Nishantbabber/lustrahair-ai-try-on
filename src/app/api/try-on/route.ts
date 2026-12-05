@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateTryOn, resolveProviderName } from "@/lib/ai/provider";
 import { type HairColorId, type Look, type TransformationMode } from "@/types/tryon";
-import { getTenantConfig, isKnownTenant, isValidTenantIdentifier } from "@/lib/tenant/loader";
+import { getTenantConfig, isTenantDatabaseError, isValidTenantIdentifier } from "@/lib/tenant/loader";
 import { checkTenantQuota, incrementTenantUsage, recordConsentEvent, recordRateLimitHit } from "@/lib/tenant/usage";
 import {
   classifyAIError,
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
 
   const tenantId = rawTenantHeader.toLowerCase().trim();
 
-  if (!isValidTenantIdentifier(tenantId) || !isKnownTenant(tenantId)) {
+  if (!isValidTenantIdentifier(tenantId)) {
     return NextResponse.json(
       {
         success: false,
@@ -55,7 +55,27 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const tenant = getTenantConfig(tenantId);
+  let tenant;
+  try {
+    tenant = await getTenantConfig(tenantId);
+  } catch (err) {
+    if (isTenantDatabaseError(err)) {
+      console.error("[TRYON_DB_ERROR] Failed to load tenant configuration:", {
+        tenantId,
+        code: err.code,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: "SERVICE_UNAVAILABLE",
+          error: "Service temporarily unavailable. Please try again in a moment.",
+        },
+        { status: 503 }
+      );
+    }
+    throw err;
+  }
+
   if (!tenant) {
     return NextResponse.json(
       {

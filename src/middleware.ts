@@ -1,25 +1,30 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { isKnownTenant, isValidTenantIdentifier } from "@/lib/tenant/constants";
+import { isValidTenantIdentifier } from "@/lib/tenant/constants";
 import { getSecurityHeaders } from "@/lib/security-headers";
 
 /**
- * Resolves tenant ID purely from trusted server-side inputs:
- * 1. Query parameter ?tenant=... (strictly validated against known tenant list)
- * 2. Subdomain (excluding vercel.app, www, app, localhost, etc.)
- * 3. Cookie (validated against known tenant list)
- * 
- * Never trusts incoming client-supplied x-tenant-id header.
- * Rejects unknown tenant candidates instead of silently falling back.
+ * Resolves a candidate tenant ID purely from trusted server-side inputs:
+ * 1. Query parameter ?tenant=... (syntax-validated; never persisted to cookie unverified)
+ * 2. Subdomain (excluding vercel.app, www, app, api, localhost, 127)
+ * 3. Cookie (syntax-validated)
+ *
+ * Does NOT query Supabase and never trusts incoming client-supplied x-tenant-id header.
+ * Authoritative tenant existence and active status are enforced downstream by getTenantConfig().
  */
-function resolveTenantFromRequest(request: NextRequest): { tenantId: string | null; invalid: boolean } {
+function resolveTenantFromRequest(request: NextRequest): {
+  tenantId: string | null;
+  invalid: boolean;
+  fromQuery: boolean;
+  fromSubdomain: boolean;
+} {
   // 1. Explicit query parameter (?tenant=...)
   if (request.nextUrl.searchParams.has("tenant")) {
     const queryTenant = request.nextUrl.searchParams.get("tenant")?.toLowerCase().trim();
-    if (queryTenant && isValidTenantIdentifier(queryTenant) && isKnownTenant(queryTenant)) {
-      return { tenantId: queryTenant, invalid: false };
+    if (queryTenant && isValidTenantIdentifier(queryTenant)) {
+      return { tenantId: queryTenant, invalid: false, fromQuery: true, fromSubdomain: false };
     }
-    return { tenantId: null, invalid: true };
+    return { tenantId: null, invalid: true, fromQuery: true, fromSubdomain: false };
   }
 
   // 2. Subdomain check from host header
@@ -28,7 +33,7 @@ function resolveTenantFromRequest(request: NextRequest): { tenantId: string | nu
 
   // Do NOT interpret vercel.app or any *.vercel.app hostnames as tenant IDs
   if (cleanHost === "vercel.app" || cleanHost.endsWith(".vercel.app")) {
-    return { tenantId: "default", invalid: false };
+    return { tenantId: "default", invalid: false, fromQuery: false, fromSubdomain: false };
   }
 
   const parts = cleanHost.split(".");
@@ -42,26 +47,23 @@ function resolveTenantFromRequest(request: NextRequest): { tenantId: string | nu
       candidate !== "127"
     ) {
       if (isValidTenantIdentifier(candidate)) {
-        if (isKnownTenant(candidate)) {
-          return { tenantId: candidate, invalid: false };
-        }
-        return { tenantId: null, invalid: true };
+        return { tenantId: candidate, invalid: false, fromQuery: false, fromSubdomain: true };
       }
+      return { tenantId: null, invalid: true, fromQuery: false, fromSubdomain: true };
     }
   }
 
-  // 3. Cookie fallback (allows navigating around after testing with ?tenant=...)
-  const cookieTenant = request.cookies.get("x-tenant-id")?.value;
-  if (cookieTenant && isValidTenantIdentifier(cookieTenant)) {
-    if (isKnownTenant(cookieTenant)) {
-      return { tenantId: cookieTenant, invalid: false };
+  // 3. Cookie fallback
+  const cookieTenant = request.cookies.get("x-tenant-id")?.value?.toLowerCase().trim();
+  if (cookieTenant) {
+    if (isValidTenantIdentifier(cookieTenant)) {
+      return { tenantId: cookieTenant, invalid: false, fromQuery: false, fromSubdomain: false };
     }
-    // If cookie holds an unknown tenant, treat as invalid
-    return { tenantId: null, invalid: true };
+    return { tenantId: null, invalid: true, fromQuery: false, fromSubdomain: false };
   }
 
   // 4. Default fallback
-  return { tenantId: "default", invalid: false };
+  return { tenantId: "default", invalid: false, fromQuery: false, fromSubdomain: false };
 }
 
 /**
@@ -88,7 +90,7 @@ export function middleware(request: NextRequest) {
     return res;
   }
 
-  const { tenantId, invalid } = resolveTenantFromRequest(request);
+  const { tenantId, invalid, fromQuery, fromSubdomain } = resolveTenantFromRequest(request);
 
   if (invalid || !tenantId) {
     // If an unknown or invalid tenant was requested on an API route, return 404 JSON
@@ -127,12 +129,14 @@ export function middleware(request: NextRequest) {
     },
   });
 
-  // Keep cookie in sync so navigation preserves tenant selection
-  response.cookies.set("x-tenant-id", tenantId, {
-    path: "/",
-    sameSite: "lax",
-    httpOnly: false,
-  });
+  // Do not persist unverified ?tenant=... or subdomain candidates into the tenant cookie
+  if (!fromQuery && !fromSubdomain) {
+    response.cookies.set("x-tenant-id", tenantId, {
+      path: "/",
+      sameSite: "lax",
+      httpOnly: false,
+    });
+  }
 
   // Pass down header to response for visibility
   response.headers.set("x-tenant-id", tenantId);

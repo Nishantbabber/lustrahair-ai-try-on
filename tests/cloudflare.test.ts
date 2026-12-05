@@ -375,6 +375,35 @@ describe("Cloudflare FLUX.2 Klein 4B Isolated Integration Tests", () => {
         process.env.AI_PROVIDER = "cloudflare";
 
         const { POST: tryOnHandler } = await import("../src/app/api/try-on/route");
+        const {
+          clearTenantCache,
+          setTenantSupabaseClientForTesting,
+        } = await import("../src/lib/tenant/loader");
+        const defaultJson = (await import("../tenants/default.json", { with: { type: "json" } })).default;
+        clearTenantCache();
+        setTenantSupabaseClientForTesting({
+          from() {
+            return {
+              select() {
+                return {
+                  eq(_col: string, id: string) {
+                    return {
+                      async maybeSingle() {
+                        if (id === "default") {
+                          return {
+                            data: { id: "default", config: defaultJson, config_version: 1, is_active: true },
+                            error: null,
+                          };
+                        }
+                        return { data: null, error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        } as unknown as Parameters<typeof setTenantSupabaseClientForTesting>[0]);
         const jpegBuf = await createTestImage(100, 100, "jpeg");
         const dataUrl = `data:image/jpeg;base64,${jpegBuf.toString("base64")}`;
 
@@ -438,6 +467,8 @@ describe("Cloudflare FLUX.2 Klein 4B Isolated Integration Tests", () => {
           }
         } finally {
           process.env.CLOUDFLARE_API_TOKEN = prevTok;
+          clearTenantCache();
+          setTenantSupabaseClientForTesting(null);
         }
       } finally {
         process.env.AI_PROVIDER = prevAiProvider;

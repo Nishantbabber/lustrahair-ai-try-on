@@ -469,6 +469,86 @@
       "tenantId": "default",
       "timestamp": "2026-11-21T09:09:10.411Z",
       "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:46:14.895Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:46:15.186Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:46:15.214Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:46:15.223Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:49:29.917Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:49:30.187Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:49:30.216Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:49:30.223Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:50:30.924Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:50:31.145Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:50:31.178Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:50:31.191Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:56:06.579Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:56:06.775Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:56:06.804Z",
+      "consentGiven": true
+    },
+    {
+      "tenantId": "default",
+      "timestamp": "2026-12-05T08:56:06.818Z",
+      "consentGiven": true
     }
   ],
   "default:2026-11": 36,

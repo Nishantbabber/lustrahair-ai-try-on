@@ -97,7 +97,7 @@ async function main() {
   const color = { id: colorId, name: "Espresso", hex: "#3B2A1A" };
   const looksDir = path.join(process.cwd(), "public/images/looks");
 
-  const tenant = getTenantConfig("default");
+  const tenant = await getTenantConfig("default");
   if (!tenant) {
     throw new Error("Default tenant could not be loaded");
   }

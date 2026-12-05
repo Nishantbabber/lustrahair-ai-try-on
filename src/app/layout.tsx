@@ -2,18 +2,29 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/Header";
-import { getTenantConfig, sanitizeTenantForClient } from "@/lib/tenant/loader";
+import { getTenantConfig, isTenantDatabaseError, sanitizeTenantForClient } from "@/lib/tenant/loader";
 import { TenantProvider } from "@/lib/tenant/context";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const headersList = await headers();
   const tenantId = headersList.get("x-tenant-id") || "default";
-  const tenant = getTenantConfig(tenantId);
+
+  let tenant = null;
+  try {
+    tenant = await getTenantConfig(tenantId);
+  } catch (err) {
+    if (isTenantDatabaseError(err)) {
+      return {
+        title: "Service Temporarily Unavailable",
+      };
+    }
+    throw err;
+  }
 
   if (!tenant) {
     return {
-      title: "LustraHair — AI Virtual Hair Try-On",
+      title: "Tenant Not Found",
     };
   }
 
@@ -45,7 +56,17 @@ export default async function RootLayout({
 }>) {
   const headersList = await headers();
   const tenantId = headersList.get("x-tenant-id") || "default";
-  const tenant = getTenantConfig(tenantId);
+
+  let tenant = null;
+  try {
+    tenant = await getTenantConfig(tenantId);
+  } catch (err) {
+    if (isTenantDatabaseError(err)) {
+      // Throw a sanitized error without internal database details so Next.js renders error.tsx
+      throw new Error("Service temporarily unavailable. Please try again shortly.");
+    }
+    throw err;
+  }
 
   if (!tenant) {
     notFound();
